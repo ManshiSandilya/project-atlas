@@ -138,7 +138,7 @@ export function runMissionFSM(tools, context = {}) {
           world,
           world.robot.joints,
           pickTargets.preGraspPose,
-          { speedScale: 0.9, safetyMargin: 0.008 }
+          { speedScale: 1.0, safetyMargin: 0.005 }
         );
         if (!preGraspPlan.ok) {
           failMission(preGraspPlan.code, preGraspPlan.message);
@@ -156,7 +156,7 @@ export function runMissionFSM(tools, context = {}) {
 
       case MISSION_STATES.MOVE_TO_PRE_GRASP: {
         const exec = executeValidatedTrajectory(tools, world, preGraspPlan.waypoints, {
-          speedScale: 0.9,
+          speedScale: 1.0,
           stepLabel: 'pre-grasp',
         });
         if (!exec.ok) {
@@ -203,7 +203,7 @@ export function runMissionFSM(tools, context = {}) {
             break;
           }
           const exec = executeValidatedTrajectory(tools, world, descent.waypoints, {
-            speedScale: 0.65,
+            speedScale: 0.95,
             stepLabel: 'grasp-descent',
           });
           if (!exec.ok) {
@@ -298,7 +298,7 @@ export function runMissionFSM(tools, context = {}) {
           break;
         }
         // Attempt vertical lift; if blocked overhead, PLAN_TRANSFER still handles routing from grasp pose
-        const liftRes = liftHeldObject(tools, world, 0.7);
+        const liftRes = liftHeldObject(tools, world, 0.95);
         transition(MISSION_STATES.PLAN_TRANSFER, { lifted: liftRes.ok });
         break;
       }
@@ -322,7 +322,7 @@ export function runMissionFSM(tools, context = {}) {
           world,
           world.robot.joints,
           destTargets.prePlacePose,
-          { speedScale: 0.9, safetyMargin: 0.008 }
+          { speedScale: 1.0, safetyMargin: 0.005 }
         );
         if (!transferPlan.ok) {
           failMission(transferPlan.code, transferPlan.message);
@@ -338,7 +338,7 @@ export function runMissionFSM(tools, context = {}) {
 
       case MISSION_STATES.EXECUTE_TRANSFER: {
         const exec = executeValidatedTrajectory(tools, world, transferPlan.waypoints, {
-          speedScale: 0.9,
+          speedScale: 1.0,
           stepLabel: 'transfer',
         });
         if (!exec.ok) {
@@ -385,7 +385,7 @@ export function runMissionFSM(tools, context = {}) {
             break;
           }
           const exec = executeValidatedTrajectory(tools, world, approach.waypoints, {
-            speedScale: 0.65,
+            speedScale: 0.95,
             stepLabel: 'approach-destination',
           });
           if (!exec.ok) {
@@ -398,7 +398,7 @@ export function runMissionFSM(tools, context = {}) {
       }
 
       case MISSION_STATES.RELEASE_OBJECT: {
-        const rel = releaseAndRetract(tools, world, destTargets.yaw, 0.7);
+        const rel = releaseAndRetract(tools, world, destTargets.yaw, 0.95);
         if (!rel.ok) {
           failMission(rel.code, rel.message, rel.details);
           break;

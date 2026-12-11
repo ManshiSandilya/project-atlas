@@ -170,8 +170,8 @@ function generateStructuredPoseCandidates(world, startPos, goalPos) {
   const midX = 0.5 * (startPos[0] + goalPos[0]);
   const midY = 0.5 * (startPos[1] + goalPos[1]);
 
-  // 1. Vertical columns above start, midpoint, and goal
-  const colHeights = [0.24, 0.38, 0.52, 0.66, 0.80, 0.94];
+  // 1. Vertical columns above start, midpoint, and goal (including mid-corridor heights)
+  const colHeights = [0.22, 0.34, 0.38, 0.42, 0.48, 0.56, 0.68, 0.82, 0.94];
   for (const [x, y] of [
     [startPos[0], startPos[1]],
     [midX, midY],
@@ -185,10 +185,10 @@ function generateStructuredPoseCandidates(world, startPos, goalPos) {
     const [ox, oy] = obs.position;
     const baseR = obs.type === 'cylinder' ? obs.radius : obs.xyRadius;
     const yaw = obs.yaw || 0;
-    const zLevels = [0.22, 0.36, 0.52, 0.72, obs.topZ + 0.14, obs.topZ + 0.24];
+    const zLevels = [0.20, 0.34, 0.42, 0.52, 0.72, obs.topZ + 0.09, obs.topZ + 0.15, obs.topZ + 0.24];
 
     // Points directly above the obstacle
-    for (const zAbove of [obs.topZ + 0.12, obs.topZ + 0.20, obs.topZ + 0.30]) {
+    for (const zAbove of [obs.topZ + 0.09, obs.topZ + 0.14, obs.topZ + 0.22]) {
       pushPos([ox, oy, zAbove]);
     }
 
@@ -325,10 +325,26 @@ function buildNodePool(tools, world, poseCandidates, seeds, yaw, { safetyMargin,
 }
 
 /**
+ * Compute combined objective cost for a multi-segment trajectory (duration + overhead + joint travel weight).
+ */
+function scoreJointTrajectory(startJoints, waypoints, robotSpec, speedScale = 1.0) {
+  const overhead = robotSpec?.timing?.moveCommandOverhead ?? 0.15;
+  let total = 0;
+  let prev = startJoints;
+  for (const q of waypoints) {
+    const dur = estimateJointMoveDuration(prev, q, robotSpec, speedScale);
+    const jd = jointDistance(prev, q);
+    total += dur + overhead + 0.08 * jd;
+    prev = q;
+  }
+  return total;
+}
+
+/**
  * Run Lazy A* on the given node set `[start, ...goals, ...intermediates]`.
  */
 function runLazyAStar(tools, world, startJoints, goalConfigs, intermediateNodes, options) {
-  const { safetyMargin = 0, speedScale = 0.85, maxEdgeChecks = 420 } = options;
+  const { safetyMargin = 0, speedScale = 1.0, maxEdgeChecks = 420 } = options;
   const robotSpec = world.robotSpec;
   const overhead = robotSpec?.timing?.moveCommandOverhead ?? 0.15;
 
@@ -344,10 +360,10 @@ function runLazyAStar(tools, world, startJoints, goalConfigs, intermediateNodes,
     const dists = [];
     for (let v = 0; v < n; v++) {
       if (u === v) continue;
-      if (u === 0 && v <= goalEndIdx) continue; // direct start->goal already checked
+      if (u === 0 && v <= goalEndIdx) continue; // direct start->goal checked separately
       const d = estimateJointMoveDuration(allNodes[u], allNodes[v], robotSpec, speedScale);
       const jd = jointDistance(allNodes[u], allNodes[v]);
-      dists.push({ v, cost: d + overhead + jd * 1e-4 });
+      dists.push({ v, cost: d + overhead + jd * 0.08 });
     }
     dists.sort((a, b) => a.cost - b.cost || a.v - b.v);
     const chosen = dists.slice(0, K);
@@ -357,7 +373,7 @@ function runLazyAStar(tools, world, startJoints, goalConfigs, intermediateNodes,
         if (!chosen.some((x) => x.v === g)) {
           const d = estimateJointMoveDuration(allNodes[u], allNodes[g], robotSpec, speedScale);
           const jd = jointDistance(allNodes[u], allNodes[g]);
-          chosen.push({ v: g, cost: d + overhead + jd * 1e-4 });
+          chosen.push({ v: g, cost: d + overhead + jd * 0.08 });
         }
       }
     }
@@ -382,7 +398,9 @@ function runLazyAStar(tools, world, startJoints, goalConfigs, intermediateNodes,
     if (u >= 1 && u <= goalEndIdx) return 0;
     let minH = Infinity;
     for (let g = 1; g <= goalEndIdx; g++) {
-      const h = estimateJointMoveDuration(allNodes[u], allNodes[g], robotSpec, speedScale) + overhead;
+      const d = estimateJointMoveDuration(allNodes[u], allNodes[g], robotSpec, speedScale);
+      const jd = jointDistance(allNodes[u], allNodes[g]);
+      const h = d + overhead + 0.08 * jd;
       if (h < minH) minH = h;
     }
     return minH;
@@ -479,8 +497,8 @@ export function publishPlannedPreview(tools, startJoints, waypoints) {
  * Plan a complete collision-free joint-space trajectory from `startJoints` to `targetPose`.
  */
 export function planCollisionFreePath(tools, world, startJoints, targetPose, options = {}) {
-  const speedScale = options.speedScale ?? 0.85;
-  const preferredMargin = options.safetyMargin ?? 0.008;
+  const speedScale = options.speedScale ?? 1.0;
+  const preferredMargin = options.safetyMargin ?? 0.005;
   const targetYaw = typeof targetPose.yaw === 'number' ? targetPose.yaw : 0;
 
   // 1. Solve all collision-free goal IK branches (must be valid with margin 0)
@@ -494,20 +512,38 @@ export function planCollisionFreePath(tools, world, startJoints, targetPose, opt
   }
   const goalConfigs = goalIK.solutions;
 
-  // 2. Fast path: check direct swept motion to each goal branch (closest first)
-  for (const g of goalConfigs) {
+  // 2. Fast path: if the primary nearest IK branch is directly collision-free, take it immediately.
+  //    If an alternate (shoulder/wrist-flipped) IK branch is directly collision-free, keep it as a
+  //    baseline candidate and still compare against Stage A Lazy A* corridor routes so we do not
+  //    accept a high-delta-q flip when a smooth mid-corridor route is cheaper.
+  const primaryDirect = checkSegmentSafe(tools, startJoints, goalConfigs[0].joints, { safetyMargin: 0 });
+  if (primaryDirect.safe) {
+    const waypoints = [goalConfigs[0].joints];
+    publishPlannedPreview(tools, startJoints, waypoints);
+    return {
+      ok: true,
+      code: 'OK',
+      strategy: 'direct-primary',
+      waypoints,
+      targetJoints: goalConfigs[0].joints,
+      minClearance: primaryDirect.minClearance,
+    };
+  }
+
+  let bestAltDirect = null;
+  for (let idx = 1; idx < goalConfigs.length; idx++) {
+    const g = goalConfigs[idx];
     const seg = checkSegmentSafe(tools, startJoints, g.joints, { safetyMargin: 0 });
     if (seg.safe) {
-      const waypoints = [g.joints];
-      publishPlannedPreview(tools, startJoints, waypoints);
-      return {
-        ok: true,
-        code: 'OK',
-        strategy: 'direct',
-        waypoints,
-        targetJoints: g.joints,
-        minClearance: seg.minClearance,
-      };
+      const score = scoreJointTrajectory(startJoints, [g.joints], world.robotSpec, speedScale);
+      if (!bestAltDirect || score < bestAltDirect.score) {
+        bestAltDirect = {
+          waypoints: [g.joints],
+          targetJoints: g.joints,
+          minClearance: seg.minClearance,
+          score,
+        };
+      }
     }
   }
 
@@ -522,7 +558,7 @@ export function planCollisionFreePath(tools, world, startJoints, targetPose, opt
   for (const margin of preferredMargin > 0 ? [preferredMargin, 0] : [0]) {
     const intermediateNodes = buildNodePool(tools, world, poseCandidates, seeds, targetYaw, {
       safetyMargin: margin,
-      maxNodes: 160,
+      maxNodes: 170,
     });
     const search = runLazyAStar(tools, world, startJoints, goalConfigs, intermediateNodes, {
       safetyMargin: margin,
@@ -530,6 +566,18 @@ export function planCollisionFreePath(tools, world, startJoints, targetPose, opt
     });
     if (search.ok) {
       const smoothed = shortcutJointPath(tools, startJoints, search.waypoints, { safetyMargin: margin });
+      const searchScore = scoreJointTrajectory(startJoints, smoothed, world.robotSpec, speedScale);
+      if (bestAltDirect && bestAltDirect.score < searchScore) {
+        publishPlannedPreview(tools, startJoints, bestAltDirect.waypoints);
+        return {
+          ok: true,
+          code: 'OK',
+          strategy: 'direct-alt-branch',
+          waypoints: bestAltDirect.waypoints,
+          targetJoints: bestAltDirect.targetJoints,
+          minClearance: bestAltDirect.minClearance,
+        };
+      }
       publishPlannedPreview(tools, startJoints, smoothed);
       return {
         ok: true,
@@ -539,6 +587,18 @@ export function planCollisionFreePath(tools, world, startJoints, targetPose, opt
         targetJoints: smoothed[smoothed.length - 1],
       };
     }
+  }
+
+  if (bestAltDirect) {
+    publishPlannedPreview(tools, startJoints, bestAltDirect.waypoints);
+    return {
+      ok: true,
+      code: 'OK',
+      strategy: 'direct-alt-branch',
+      waypoints: bestAltDirect.waypoints,
+      targetJoints: bestAltDirect.targetJoints,
+      minClearance: bestAltDirect.minClearance,
+    };
   }
 
   // 4. Stage B: Adaptive Halton workspace + joint-space expansion (safetyMargin=0)

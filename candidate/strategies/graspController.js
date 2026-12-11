@@ -25,7 +25,7 @@ export function selectPreGraspTarget(tools, world, seedJoints) {
 
   const [ox, oy, oz] = obj.position;
   const yaw = obj.yaw || 0;
-  const zOffsets = [0.11, 0.08, 0.14, 0.06, 0.18];
+  const zOffsets = [0.075, 0.06, 0.10, 0.13, 0.17];
 
   for (const dz of zOffsets) {
     const prePos = [ox, oy, oz + dz];
@@ -94,7 +94,7 @@ export function selectDestinationTargets(tools, world, seedJoints) {
   // Release ~10 mm above resting center (well under 45 mm UNSAFE_DROP_HEIGHT and gives margin
   // against +/-2.5 mm Z sensor noise so carried module never collides with platform top).
   const releaseZOffsets = [0.010, 0.006, 0.014, 0.002, 0.020, 0.000];
-  const prePlaceDZs = [0.11, 0.08, 0.14, 0.06, 0.18];
+  const prePlaceDZs = [0.075, 0.06, 0.10, 0.13, 0.17];
 
   for (const yaw of yawCandidates) {
     for (const rzOff of releaseZOffsets) {
@@ -178,13 +178,13 @@ export function attemptAndVerifyGrasp(tools, world, targetObjectId) {
 /**
  * Lift the held object vertically when clear, keeping the carried module above platform edges.
  */
-export function liftHeldObject(tools, world, speedScale = 0.65) {
+export function liftHeldObject(tools, world, speedScale = 0.95) {
   refreshRobotTelemetry(tools, world);
   const startJoints = world.robot.joints;
   const tcpPos = world.robot.tcpPose.position;
   const yaw = world.pickContext?.pickYaw ?? 0;
 
-  for (const dz of [0.11, 0.08, 0.14, 0.06]) {
+  for (const dz of [0.075, 0.06, 0.10, 0.13]) {
     const targetPos = [tcpPos[0], tcpPos[1], tcpPos[2] + dz];
     const plan = planShortVerticalMove(tools, startJoints, targetPos, yaw, { safetyMargin: 0 });
     if (plan.ok) {
@@ -208,7 +208,7 @@ export function liftHeldObject(tools, world, speedScale = 0.65) {
 /**
  * Release the held object safely and retract upward if clear.
  */
-export function releaseAndRetract(tools, world, yaw, speedScale = 0.65) {
+export function releaseAndRetract(tools, world, yaw, speedScale = 0.95) {
   const openRes = tools.openGripper();
   refreshRobotTelemetry(tools, world);
 
@@ -227,7 +227,7 @@ export function releaseAndRetract(tools, world, yaw, speedScale = 0.65) {
   // Clean vertical retract after release
   const startJoints = world.robot.joints;
   const tcpPos = world.robot.tcpPose.position;
-  for (const dz of [0.10, 0.07, 0.05]) {
+  for (const dz of [0.06, 0.04]) {
     const retractPos = [tcpPos[0], tcpPos[1], tcpPos[2] + dz];
     const plan = planShortVerticalMove(tools, startJoints, retractPos, yaw, { safetyMargin: 0 });
     if (plan.ok) {

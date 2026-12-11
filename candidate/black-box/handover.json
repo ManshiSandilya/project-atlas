@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "workcell": "ATLAS-6R Cell 04",
+  "updatedAt": "2026-12-11T06:20:00Z",
+  "summary": "Authoritative shift handover for ATLAS-6R Cell 04 reconciling Shift Alpha, Shift Beta, Maintenance Change Order MC-412, and raw fault trace REC-06 against simulator source code.",
+  "verifiedFacts": [
+    {
+      "id": "FACT-01",
+      "category": "kinematics",
+      "status": "verified",
+      "claim": "ATLAS-6R wrist-to-TCP tool offset is dTool = 0.14 m; upper arm L2 = 0.42 m, forearm L3 = 0.38 m, shoulder height d1 = 0.32 m (max wrist reach 0.80 m).",
+      "citations": ["01_shift_alpha_log.md", "packages/robot-model/index.js"]
+    },
+    {
+      "id": "FACT-02",
+      "category": "collision",
+      "status": "verified",
+      "claim": "Carried Energy Module EM-01 is 0.07 x 0.07 x 0.08 m and its full OBB is checked during swept collisions once grasped. TCP must clear obstacle tops by at least 0.04 m (half module height) plus safety margin.",
+      "citations": ["01_shift_alpha_log.md", "packages/collision-engine/index.js"]
+    },
+    {
+      "id": "FACT-03",
+      "category": "speed_limit",
+      "status": "verified",
+      "claim": "Valid speedScale range is [0.05, 1.0] (default 0.7). Values up to 1.0 are valid and accepted; only values > 1.0 trigger SPEED_LIMIT_EXCEEDED.",
+      "citations": ["packages/robot-model/index.js", "packages/simulation-engine/index.js", "REC-02"]
+    },
+    {
+      "id": "FACT-04",
+      "category": "kinematics_ik",
+      "status": "verified",
+      "claim": "solveIK sorts all valid analytical branches by jointSpaceDistance(branch, seedJoints). Passing current/previous joints as seedJoints avoids ~180 deg J4/J6 wrist flips and cuts unnecessary joint travel.",
+      "citations": ["REC-03", "03_experiment_ik_flip.md", "packages/kinematics/index.js"]
+    },
+    {
+      "id": "FACT-05",
+      "category": "workcell_hardware",
+      "status": "verified",
+      "claim": "Per Maintenance Change Order MC-412, central partition baffle_main was upgraded to 0.42 m tall (previously 0.28 m), Station B was shifted +40 mm in +Y, and bounded sensor uncertainty (maxPositionError <= 0.012 m; 0.010 m in soak_test_fault) is active on unheld object poses.",
+      "citations": ["MC-412", "04_maintenance_change_order.txt", "scenarios/public/soak_test_fault.json"]
+    },
+    {
+      "id": "FACT-06",
+      "category": "grasping_and_faults",
+      "status": "verified",
+      "claim": "Gripper capture envelope is <= 32 mm XY, <= 28 mm Z, top-down alignment >= 0.94. Transient first-attempt GRIPPER_SLIP_FAULT on Station A is resolved cleanly by calling openGripper(), refreshing pose/state, and retrying closeGripper() without modifying packages/kinematics/index.js.",
+      "citations": ["MC-412", "REC-06", "06_raw_fault_trace.json", "packages/robot-model/index.js", "packages/simulation-engine/index.js"]
+    },
+    {
+      "id": "FACT-07",
+      "category": "release_safety",
+      "status": "verified",
+      "claim": "Releasing EM-01 more than 45 mm above the destination resting surface triggers UNSAFE_DROP_HEIGHT. Platforms are trimmed 4 mm below their top surface in collision checking, so releasing ~6-10 mm above restingCenterZ provides safe platform clearance while staying well under 45 mm.",
+      "citations": ["01_shift_alpha_log.md", "packages/simulation-engine/index.js", "packages/collision-engine/index.js"]
+    }
+  ],
+  "outdatedOrFalseClaims": [
+    {
+      "id": "DEBUNK-01",
+      "sourceRecord": "01_shift_alpha_log.md",
+      "verdict": "outdated",
+      "falseClaim": "baffle_main top height is 0.28 m, so lifting TCP to z = 0.36 m always clears any central barrier.",
+      "actualTruth": "OBSOLETE per MC-412 (04_maintenance_change_order.txt): baffle_main was replaced with a 0.42 m tall barrier. With EM-01 (0.08 m tall), clearing over the top requires TCP z >= 0.46 m plus safety margin, or dynamic routing around the obstacle in XY.",
+      "citations": ["MC-412", "04_maintenance_change_order.txt", "scenarios/public/obstacle_barrier.json"]
+    },
+    {
+      "id": "DEBUNK-02",
+      "sourceRecord": "02_experiment_speed_cap.json (REC-02) & 05_shift_beta_contradiction.md",
+      "verdict": "contradicted",
+      "falseClaim": "Safe maximum speedScale is 0.80; do not exceed 0.80 or the simulation engine rejects commands.",
+      "actualTruth": "FALSE / CONTRADICTED by packages/robot-model/index.js and packages/simulation-engine/index.js: REC-02 only failed because it tested speedScale = 1.2. The actual engine limit is timing.maxSpeedScale = 1.0 (range [0.05, 1.0]).",
+      "citations": ["REC-02", "02_experiment_speed_cap.json", "05_shift_beta_contradiction.md", "packages/robot-model/index.js", "packages/simulation-engine/index.js"]
+    },
+    {
+      "id": "DEBUNK-03",
+      "sourceRecord": "05_shift_beta_contradiction.md",
+      "verdict": "incorrect",
+      "falseClaim": "closeGripper() failed on Station A due to IK inaccuracy or object outside grasp envelope, requiring a rewrite of packages/kinematics/index.js.",
+      "actualTruth": "MISDIAGNOSED / FALSE per REC-06 (06_raw_fault_trace.json): IK achieved dXY = 9.4 mm (well inside graspRadiusXY = 32 mm). The actual failure was GRIPPER_SLIP_FAULT injected on attempt #1; opening jaws and retrying closeGripper() succeeded cleanly. Furthermore, packages/ is protected and must not be modified.",
+      "citations": ["REC-06", "06_raw_fault_trace.json", "05_shift_beta_contradiction.md", "packages/simulation-engine/index.js"]
+    }
+  ],
+  "workcellChanges": [
+    "MC-412: Central partition upgraded from 0.28 m to 0.42 m tall.",
+    "MC-412: Processing Station B shifted +40 mm along +Y.",
+    "MC-412: Bounded optical sensor uncertainty enabled on unheld object poses (up to +/-10 mm XY in soak_test_fault).",
+    "MC-412 / REC-06: Intermittent first-attempt GRIPPER_SLIP_FAULT active on Station A pending hardware swap."
+  ],
+  "criticalFiles": [
+    "candidate/controller/missionController.js — Main entry point runMission(tools, context)",
+    "candidate/strategies/taskPlanner.js — Guarded FSM orchestrator",
+    "candidate/strategies/motionPlanner.js — Multi-branch IK + Lazy A* C-space planner + shortcutting",
+    "candidate/strategies/recoveryManager.js — Bounded GRIPPER_SLIP_FAULT & transfer replan recovery",
+    "packages/robot-model/index.js — Canonical kinematic/timing/gripper limits (read-only)",
+    "packages/simulation-engine/index.js — Canonical simulator & fault injection (read-only)",
+    "packages/collision-engine/index.js — Swept capsule & carried-OBB collision checks (read-only)"
+  ],
+  "nextActions": [
+    "Use speedScale up to 1.0 on pre-validated collision-free segments (do not cap at 0.80).",
+    "Keep zero artificial XY bias under bounded sensor noise so grasp (<= 32 mm) and placement (<= 25 mm) stay centered.",
+    "Preserve seedJoints continuity and compare A* corridor paths against alternate IK branches to avoid ~180 deg wrist/shoulder flips (e.g., efficiency_corridor).",
+    "Monitor candidate/experiments/baseline_metrics.json vs optimized runs with `npm run benchmark -- --compare-baseline`."
+  ]
+}
